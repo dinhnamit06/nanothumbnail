@@ -64,6 +64,31 @@
                             </button>
                         </div>
                         <div id="remixStatus" class="remix-status hidden"></div>
+                        <div class="remix-tools-row">
+                            <button id="remixPromptBtn" class="btn btn-secondary remix-tool-btn">
+                                <i class="fa-solid fa-wand-magic-sparkles"></i>
+                                <span data-i18n="remix.btn_generate_prompt">Auto Prompt</span>
+                            </button>
+                            <button id="remixPickVideoBtn" class="btn btn-secondary remix-tool-btn">
+                                <i class="fa-solid fa-film"></i>
+                                <span data-i18n="remix.btn_pick_video">Use Video Frame</span>
+                            </button>
+                            <input type="file" id="remixVideoInput" accept="video/*" hidden />
+                        </div>
+                        <div id="remixVideoFramePanel" class="remix-video-panel hidden">
+                            <video id="remixVideoPreview" class="remix-video" controls preload="metadata"></video>
+                            <div class="remix-frame-controls">
+                                <div class="remix-frame-header">
+                                    <span data-i18n="remix.frame_label">Frame</span>
+                                    <span id="remixFrameTime">00:00</span>
+                                </div>
+                                <input type="range" id="remixFrameRange" min="0" max="1000" value="0" step="1" />
+                                <button id="remixCaptureFrameBtn" class="btn btn-primary remix-capture-btn">
+                                    <i class="fa-solid fa-image"></i>
+                                    <span data-i18n="remix.btn_capture_frame">Use current frame</span>
+                                </button>
+                            </div>
+                        </div>
                         <div id="remixPreview" class="remix-preview hidden">
                             <img id="remixThumbnail" class="remix-thumbnail" alt="YouTube Thumbnail" />
                             <p id="remixTitle" class="remix-video-title"></p>
@@ -490,6 +515,19 @@
         flex-shrink: 0;
     }
 
+    .remix-tools-row {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 0.5rem;
+        margin-top: 0.5rem;
+    }
+
+    .remix-tool-btn {
+        font-size: 0.75rem;
+        padding: 0.45rem 0.5rem;
+        justify-content: center;
+    }
+
     .remix-status {
         margin-top: 0.5rem;
         font-size: 0.8rem;
@@ -510,6 +548,47 @@
     .remix-status.loading {
         color: var(--text-muted);
         background: rgba(255, 255, 255, 0.05);
+    }
+
+    .remix-video-panel {
+        margin-top: 0.6rem;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 0.6rem;
+        background: rgba(255, 255, 255, 0.02);
+    }
+
+    .remix-video {
+        width: 100%;
+        border-radius: calc(var(--radius) - 3px);
+        background: #000;
+        aspect-ratio: 16 / 9;
+        object-fit: cover;
+    }
+
+    .remix-frame-controls {
+        margin-top: 0.55rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.45rem;
+    }
+
+    .remix-frame-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        font-size: 0.75rem;
+        color: var(--text-muted);
+    }
+
+    .remix-frame-controls input[type="range"] {
+        width: 100%;
+    }
+
+    .remix-capture-btn {
+        width: 100%;
+        font-size: 0.8rem;
+        padding: 0.45rem 0.6rem;
     }
 
     .remix-preview {

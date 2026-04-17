@@ -21,6 +21,17 @@ let pendingPersonaPhotos: { left: string | null; front: string | null; right: st
   right: null
 };
 
+interface RemixMetadata {
+  videoId: string;
+  title: string;
+  description: string;
+  channelName?: string;
+  tags?: string[];
+}
+
+let remixMetadata: RemixMetadata | null = null;
+let remixVideoObjectUrl: string | null = null;
+
 /* --- TAB NAVIGATION --- */
 export function switchTab(tabName: string): void {
   const tabs = document.querySelectorAll('.tab-btn');
@@ -1177,6 +1188,13 @@ function extractYouTubeVideoId(url: string): string | null {
   return null;
 }
 
+interface YouTubeMetadataResponse {
+  title?: string;
+  description?: string;
+  channelName?: string;
+  tags?: string[];
+}
+
 async function fetchYouTubeTitle(videoId: string): Promise<string | null> {
   try {
     const response = await fetch(
@@ -1185,6 +1203,28 @@ async function fetchYouTubeTitle(videoId: string): Promise<string | null> {
     if (!response.ok) return null;
     const data = await response.json();
     return data.title || null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchYouTubeMetadata(videoId: string): Promise<RemixMetadata | null> {
+  try {
+    const response = await fetch(`/.netlify/functions/youtube-metadata-proxy?videoId=${videoId}`);
+    if (!response.ok) return null;
+    const data = await response.json() as YouTubeMetadataResponse;
+    const title = (data.title || '').trim();
+    const description = (data.description || '').trim();
+
+    if (!title && !description) return null;
+
+    return {
+      videoId,
+      title,
+      description,
+      channelName: data.channelName,
+      tags: data.tags || [],
+    };
   } catch {
     return null;
   }
@@ -1219,6 +1259,183 @@ async function fetchYouTubeThumbnail(videoId: string): Promise<string | null> {
   }
 }
 
+function sanitizeRemixText(value: string, maxLength: number): string {
+  return value
+    .replace(/\s+/g, ' ')
+    .replace(/[<>]/g, '')
+    .trim()
+    .slice(0, maxLength);
+}
+
+function buildPromptFromVideoMetadata(metadata: RemixMetadata): string {
+  const cleanTitle = sanitizeRemixText(metadata.title, 180);
+  const cleanDescription = sanitizeRemixText(metadata.description, 320);
+  const keyTags = (metadata.tags || [])
+    .map(tag => sanitizeRemixText(tag, 30))
+    .filter(Boolean)
+    .slice(0, 6);
+
+  const parts = [
+    `Create a high-CTR YouTube thumbnail concept for this video topic: "${cleanTitle || 'Untitled video'}".`,
+    cleanDescription ? `Video context: ${cleanDescription}` : '',
+    keyTags.length ? `Important keywords: ${keyTags.join(', ')}.` : '',
+    'Visual direction: one clear focal subject, strong emotion, cinematic lighting, clear depth separation, and thumbnail-friendly composition.',
+    'Keep the scene clean. Do not render watermark text, random hashtags, or extra UI text in the image.',
+  ];
+
+  return parts.filter(Boolean).join(' ');
+}
+
+function formatTimestamp(totalSeconds: number): string {
+  if (!Number.isFinite(totalSeconds) || totalSeconds < 0) return '00:00';
+  const seconds = Math.floor(totalSeconds % 60);
+  const minutes = Math.floor((totalSeconds / 60) % 60);
+  const hours = Math.floor(totalSeconds / 3600);
+  if (hours > 0) {
+    return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+  }
+  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+}
+
+function revokeRemixVideoObjectUrl(): void {
+  if (remixVideoObjectUrl) {
+    URL.revokeObjectURL(remixVideoObjectUrl);
+    remixVideoObjectUrl = null;
+  }
+}
+
+function updateRemixFrameLabel(seconds: number): void {
+  const label = document.getElementById('remixFrameTime');
+  if (label) label.textContent = formatTimestamp(seconds);
+}
+
+async function handleRemixGeneratePrompt(): Promise<void> {
+  const promptInput = document.getElementById('promptInput') as HTMLTextAreaElement | null;
+  const remixUrlInput = document.getElementById('remixUrlInput') as HTMLInputElement | null;
+
+  if (!promptInput) return;
+
+  let metadata = remixMetadata;
+  if (!metadata) {
+    const url = remixUrlInput?.value.trim() || '';
+    const videoId = extractYouTubeVideoId(url);
+    if (!videoId) {
+      setRemixStatus(t('remix.error_invalid_url'), 'error');
+      return;
+    }
+
+    const [metaFromProxy, fallbackTitle] = await Promise.all([
+      fetchYouTubeMetadata(videoId),
+      fetchYouTubeTitle(videoId),
+    ]);
+
+    metadata = metaFromProxy || (fallbackTitle
+      ? { videoId, title: fallbackTitle, description: '', tags: [] }
+      : null);
+  }
+
+  if (!metadata) {
+    setRemixStatus(t('remix.error_prompt_failed'), 'error');
+    return;
+  }
+
+  remixMetadata = metadata;
+  promptInput.value = buildPromptFromVideoMetadata(metadata);
+  setRemixStatus(
+    metadata.description ? t('remix.prompt_generated') : t('remix.prompt_generated_fallback'),
+    'success'
+  );
+  setTimeout(hideRemixStatus, 2200);
+}
+
+function handleRemixPickVideoFile(): void {
+  const input = document.getElementById('remixVideoInput') as HTMLInputElement | null;
+  input?.click();
+}
+
+function handleRemixVideoInputChange(): void {
+  const input = document.getElementById('remixVideoInput') as HTMLInputElement | null;
+  const video = document.getElementById('remixVideoPreview') as HTMLVideoElement | null;
+  const panel = document.getElementById('remixVideoFramePanel');
+  const slider = document.getElementById('remixFrameRange') as HTMLInputElement | null;
+  if (!input || !video || !panel || !slider) return;
+
+  const file = input.files?.[0];
+  if (!file) return;
+  if (!file.type.startsWith('video/')) {
+    setRemixStatus(t('remix.error_video_file'), 'error');
+    input.value = '';
+    return;
+  }
+
+  revokeRemixVideoObjectUrl();
+  remixVideoObjectUrl = URL.createObjectURL(file);
+
+  video.src = remixVideoObjectUrl;
+  video.load();
+  panel.classList.remove('hidden');
+
+  video.onloadedmetadata = () => {
+    const duration = Number.isFinite(video.duration) ? Math.max(video.duration, 0) : 0;
+    const maxStep = Math.max(1, Math.round(duration * 10));
+    slider.min = '0';
+    slider.max = String(maxStep);
+    slider.step = '1';
+    slider.value = '0';
+    video.currentTime = 0;
+    updateRemixFrameLabel(0);
+    setRemixStatus(t('remix.video_loaded'), 'success');
+    setTimeout(hideRemixStatus, 1800);
+  };
+
+  video.onerror = () => {
+    setRemixStatus(t('remix.error_video_load'), 'error');
+  };
+
+  input.value = '';
+}
+
+function handleRemixFrameSliderInput(): void {
+  const video = document.getElementById('remixVideoPreview') as HTMLVideoElement | null;
+  const slider = document.getElementById('remixFrameRange') as HTMLInputElement | null;
+  if (!video || !slider) return;
+
+  const seconds = Number(slider.value) / 10;
+  if (Number.isFinite(seconds)) {
+    video.currentTime = seconds;
+    updateRemixFrameLabel(seconds);
+  }
+}
+
+async function handleRemixCaptureFrame(): Promise<void> {
+  const video = document.getElementById('remixVideoPreview') as HTMLVideoElement | null;
+  if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
+    setRemixStatus(t('remix.error_video_load'), 'error');
+    return;
+  }
+
+  if (state.referenceImages.length >= 14) {
+    alert(t('alerts.max_images') || 'Maximum 14 images');
+    return;
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = video.videoWidth;
+  canvas.height = video.videoHeight;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    setRemixStatus(t('remix.error_video_load'), 'error');
+    return;
+  }
+
+  ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+  const frameBase64 = canvas.toDataURL('image/jpeg', 0.92);
+  state.referenceImages.push(frameBase64);
+  renderReferenceImages();
+  setRemixStatus(t('remix.frame_added'), 'success');
+  setTimeout(hideRemixStatus, 1800);
+}
+
 function setRemixStatus(message: string, type: 'loading' | 'error' | 'success'): void {
   const status = document.getElementById('remixStatus');
   if (!status) return;
@@ -1246,20 +1463,27 @@ async function handleRemixLoad(): Promise<void> {
 
   setRemixStatus(t('remix.loading'), 'loading');
 
-  const [title, thumbnail] = await Promise.all([
-    fetchYouTubeTitle(videoId),
+  const [thumbnail, metadataFromProxy, fallbackTitle] = await Promise.all([
     fetchYouTubeThumbnail(videoId),
+    fetchYouTubeMetadata(videoId),
+    fetchYouTubeTitle(videoId),
   ]);
+
+  const metadata = metadataFromProxy || (fallbackTitle
+    ? { videoId, title: fallbackTitle, description: '', tags: [] }
+    : null);
 
   if (!thumbnail) {
     setRemixStatus(t('remix.error_fetch_failed'), 'error');
     return;
   }
 
+  remixMetadata = metadata;
+
   // Set title in the title input field
-  if (title) {
+  if (metadata?.title) {
     const titleInput = document.getElementById('titleInput') as HTMLInputElement | null;
-    if (titleInput) titleInput.value = title;
+    if (titleInput) titleInput.value = metadata.title;
   }
 
   // Add thumbnail to reference images
@@ -1275,7 +1499,7 @@ async function handleRemixLoad(): Promise<void> {
 
   if (preview) preview.classList.remove('hidden');
   if (remixThumb) remixThumb.src = thumbnail;
-  if (remixTitle) remixTitle.textContent = title || '';
+  if (remixTitle) remixTitle.textContent = metadata?.title || '';
 
   setRemixStatus(t('remix.thumbnail_loaded'), 'success');
   setTimeout(hideRemixStatus, 2000);
@@ -1286,11 +1510,27 @@ function clearRemix(): void {
   const preview = document.getElementById('remixPreview');
   const remixThumb = document.getElementById('remixThumbnail') as HTMLImageElement | null;
   const remixTitle = document.getElementById('remixTitle');
+  const videoPanel = document.getElementById('remixVideoFramePanel');
+  const video = document.getElementById('remixVideoPreview') as HTMLVideoElement | null;
+  const slider = document.getElementById('remixFrameRange') as HTMLInputElement | null;
 
   if (urlInput) urlInput.value = '';
   if (preview) preview.classList.add('hidden');
   if (remixThumb) remixThumb.src = '';
   if (remixTitle) remixTitle.textContent = '';
+  if (videoPanel) videoPanel.classList.add('hidden');
+  if (video) {
+    video.pause();
+    video.removeAttribute('src');
+    video.load();
+  }
+  if (slider) {
+    slider.value = '0';
+    slider.max = '1000';
+  }
+  updateRemixFrameLabel(0);
+  remixMetadata = null;
+  revokeRemixVideoObjectUrl();
 
   hideRemixStatus();
 }
@@ -1493,11 +1733,44 @@ export async function initApp(): Promise<void> {
 
   // Remix listeners
   const remixLoadBtn = document.getElementById('remixLoadBtn');
+  const remixPromptBtn = document.getElementById('remixPromptBtn');
+  const remixPickVideoBtn = document.getElementById('remixPickVideoBtn');
+  const remixVideoInput = document.getElementById('remixVideoInput') as HTMLInputElement | null;
+  const remixVideoPreview = document.getElementById('remixVideoPreview') as HTMLVideoElement | null;
+  const remixFrameRange = document.getElementById('remixFrameRange') as HTMLInputElement | null;
+  const remixCaptureFrameBtn = document.getElementById('remixCaptureFrameBtn');
   const remixClearBtn = document.getElementById('remixClearBtn');
   const remixUrlInput = document.getElementById('remixUrlInput');
 
   if (remixLoadBtn) {
     remixLoadBtn.addEventListener('click', handleRemixLoad);
+  }
+  if (remixPromptBtn) {
+    remixPromptBtn.addEventListener('click', () => {
+      handleRemixGeneratePrompt();
+    });
+  }
+  if (remixPickVideoBtn) {
+    remixPickVideoBtn.addEventListener('click', handleRemixPickVideoFile);
+  }
+  if (remixVideoInput) {
+    remixVideoInput.addEventListener('change', handleRemixVideoInputChange);
+  }
+  if (remixFrameRange) {
+    remixFrameRange.addEventListener('input', handleRemixFrameSliderInput);
+  }
+  if (remixCaptureFrameBtn) {
+    remixCaptureFrameBtn.addEventListener('click', () => {
+      handleRemixCaptureFrame();
+    });
+  }
+  if (remixVideoPreview && remixFrameRange) {
+    remixVideoPreview.addEventListener('timeupdate', () => {
+      if (document.activeElement !== remixFrameRange) {
+        remixFrameRange.value = String(Math.round(remixVideoPreview.currentTime * 10));
+        updateRemixFrameLabel(remixVideoPreview.currentTime);
+      }
+    });
   }
   if (remixClearBtn) {
     remixClearBtn.addEventListener('click', clearRemix);
@@ -1563,6 +1836,8 @@ export async function initApp(): Promise<void> {
       }
     }
   });
+
+  window.addEventListener('beforeunload', revokeRemixVideoObjectUrl);
 
   // Listen for language changes to re-render dynamic content
   window.addEventListener('languageChanged', () => {
