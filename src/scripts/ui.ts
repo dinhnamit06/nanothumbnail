@@ -292,17 +292,40 @@ export function reuseGeneration(item: HistoryItem): void {
 
   const promptInput = document.getElementById('promptInput') as HTMLTextAreaElement | null;
   const modelSelect = document.getElementById('modelSelect') as HTMLSelectElement | null;
+  const customReplicateModelInput = document.getElementById('customReplicateModelInput') as HTMLInputElement | null;
   const resolutionSelect = document.getElementById('resolutionSelect') as HTMLSelectElement | null;
   const aspectRatioSelect = document.getElementById('aspectRatioSelect') as HTMLSelectElement | null;
   const formatSelect = document.getElementById('formatSelect') as HTMLSelectElement | null;
   const safetySelect = document.getElementById('safetySelect') as HTMLSelectElement | null;
 
   if (promptInput) promptInput.value = item.prompt;
-  if (modelSelect && item.parameters.model) modelSelect.value = item.parameters.model;
+  if (modelSelect && item.parameters.model) {
+    const optionExists = Boolean(modelSelect.querySelector(`option[value="${item.parameters.model}"]`));
+    if (optionExists) {
+      modelSelect.value = item.parameters.model;
+      state.model = item.parameters.model as import('./state').ModelId;
+      localStorage.setItem('nano_model', state.model);
+      if (item.parameters.model === 'custom-replicate' && item.parameters.custom_replicate_model) {
+        state.customReplicateModel = item.parameters.custom_replicate_model;
+        localStorage.setItem('nano_custom_replicate_model', state.customReplicateModel);
+        if (customReplicateModelInput) customReplicateModelInput.value = state.customReplicateModel;
+      }
+    } else {
+      modelSelect.value = 'custom-replicate';
+      state.model = 'custom-replicate';
+      localStorage.setItem('nano_model', state.model);
+      const customModel = item.parameters.custom_replicate_model || item.parameters.model;
+      state.customReplicateModel = customModel;
+      localStorage.setItem('nano_custom_replicate_model', customModel);
+      if (customReplicateModelInput) customReplicateModelInput.value = customModel;
+    }
+  }
   if (resolutionSelect) resolutionSelect.value = item.parameters.resolution;
   if (aspectRatioSelect) aspectRatioSelect.value = item.parameters.aspect_ratio;
   if (formatSelect) formatSelect.value = item.parameters.output_format;
   if (safetySelect) safetySelect.value = item.parameters.safety_filter_level;
+
+  updateProviderDependentUI();
 
   // Switch to create tab
   switchTab('create');
@@ -1275,6 +1298,33 @@ function clearRemix(): void {
 /* --- PROVIDER-DEPENDENT UI --- */
 export function updateProviderDependentUI(): void {
   const isGemini = state.provider === 'gemini';
+  const modelSelect = document.getElementById('modelSelect') as HTMLSelectElement | null;
+  const customReplicateModelGroup = document.getElementById('customReplicateModelGroup');
+  const customReplicateModelInput = document.getElementById('customReplicateModelInput') as HTMLInputElement | null;
+
+  if (modelSelect) {
+    const customModelOption = modelSelect.querySelector('option[value="custom-replicate"]') as HTMLOptionElement | null;
+    if (customModelOption) {
+      customModelOption.style.display = isGemini ? 'none' : '';
+    }
+
+    if (!isGemini) {
+      if (state.model && modelSelect.querySelector(`option[value="${state.model}"]`)) {
+        modelSelect.value = state.model;
+      }
+    } else if (modelSelect.value === 'custom-replicate') {
+      modelSelect.value = 'nano-banana-pro';
+    }
+  }
+
+  if (customReplicateModelInput && state.customReplicateModel && !customReplicateModelInput.value) {
+    customReplicateModelInput.value = state.customReplicateModel;
+  }
+
+  if (customReplicateModelGroup && modelSelect) {
+    const showCustomModelField = !isGemini && modelSelect.value === 'custom-replicate';
+    customReplicateModelGroup.style.display = showCustomModelField ? '' : 'none';
+  }
 
   // Hide format select for Gemini (PNG only)
   const formatGroup = document.getElementById('formatSelect')?.closest('.input-group') as HTMLElement | null;
@@ -1321,18 +1371,36 @@ export async function initApp(): Promise<void> {
   // Render history
   renderHistory();
 
-  // Apply provider-dependent UI
-  updateProviderDependentUI();
-
   // Restore model selection
   const modelSelect = document.getElementById('modelSelect') as HTMLSelectElement | null;
+  const customReplicateModelInput = document.getElementById('customReplicateModelInput') as HTMLInputElement | null;
+
+  if (customReplicateModelInput) {
+    customReplicateModelInput.value = state.customReplicateModel;
+    customReplicateModelInput.addEventListener('input', () => {
+      state.customReplicateModel = customReplicateModelInput.value.trim();
+      localStorage.setItem('nano_custom_replicate_model', state.customReplicateModel);
+    });
+  }
+
   if (modelSelect) {
-    modelSelect.value = state.model;
+    if (modelSelect.querySelector(`option[value="${state.model}"]`)) {
+      modelSelect.value = state.model;
+    } else {
+      modelSelect.value = 'nano-banana-pro';
+      state.model = 'nano-banana-pro';
+      localStorage.setItem('nano_model', state.model);
+    }
+
     modelSelect.addEventListener('change', () => {
       state.model = modelSelect.value as import('./state').ModelId;
       localStorage.setItem('nano_model', state.model);
+      updateProviderDependentUI();
     });
   }
+
+  // Apply provider-dependent UI
+  updateProviderDependentUI();
 
   // Tab navigation
   const tabBtns = document.querySelectorAll('.tab-btn');

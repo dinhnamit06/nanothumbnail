@@ -28,6 +28,37 @@ const REPLICATE_MODEL_MAP: Record<string, string> = {
   'nano-banana-2': 'google/nano-banana-2',
 };
 
+function resolveReplicateModel(model: string): string {
+  const normalized = model.trim();
+  if (REPLICATE_MODEL_MAP[normalized]) {
+    return REPLICATE_MODEL_MAP[normalized];
+  }
+  // Allow direct Replicate slugs and common pasted formats:
+  // - owner/model-name
+  // - owner/model-name:version
+  // - https://replicate.com/owner/model-name
+  const withoutDomain = normalized.replace(/^https?:\/\/replicate\.com\//, '');
+  const withoutQuery = withoutDomain.split('?')[0].split('#')[0];
+  const modelSlug = withoutQuery.split(':')[0];
+  if (modelSlug.includes('/')) {
+    return modelSlug;
+  }
+  return 'google/nano-banana-pro';
+}
+
+function sanitizeOverlayTitle(rawTitle: string): string {
+  const withoutHash = rawTitle.replace(/#/g, ' ');
+  return withoutHash.replace(/\s+/g, ' ').trim();
+}
+
+function buildTitlePromptPart(title: string): string {
+  if (!title) {
+    return ', no text overlay, no letters, no symbols in the image';
+  }
+
+  return `, include an overlay title with EXACT text: "${title}". Keep exact spelling and word order. Do not add hashtags. Do not add the "#" symbol. Do not add any extra words, subtitles, taglines, logos, or watermark text`;
+}
+
 /**
  * Get the current generation count (1 or 4)
  */
@@ -44,23 +75,32 @@ function collectParams() {
   const prompt = promptInput?.value.trim() || '';
 
   const modelSelect = document.getElementById('modelSelect') as HTMLSelectElement | null;
+  const customReplicateModelInput = document.getElementById('customReplicateModelInput') as HTMLInputElement | null;
   const resolutionSelect = document.getElementById('resolutionSelect') as HTMLSelectElement | null;
   const aspectRatioSelect = document.getElementById('aspectRatioSelect') as HTMLSelectElement | null;
   const formatSelect = document.getElementById('formatSelect') as HTMLSelectElement | null;
   const safetySelect = document.getElementById('safetySelect') as HTMLSelectElement | null;
   const titleInput = document.getElementById('titleInput') as HTMLInputElement | null;
 
-  const model = modelSelect?.value || state.model;
+  const selectedModel = modelSelect?.value || state.model;
+  const customReplicateModel = customReplicateModelInput?.value.trim() || state.customReplicateModel;
+  const model = state.provider === 'replicate' && selectedModel === 'custom-replicate'
+    ? (customReplicateModel || 'google/nano-banana-pro')
+    : selectedModel;
   const resolution = resolutionSelect?.value || '2K';
   const aspectRatio = aspectRatioSelect?.value || '16:9';
   const format = formatSelect?.value || 'png';
   const safety = safetySelect?.value || 'block_only_high';
-  const title = titleInput?.value.trim() || '';
+  const rawTitle = titleInput?.value.trim() || '';
+  const title = sanitizeOverlayTitle(rawTitle);
+  if (titleInput && rawTitle !== title) {
+    titleInput.value = title;
+  }
 
-  const titlePart = title ? `, bold text overlay saying '${title}'` : '';
-  const enhancedPrompt = `YouTube thumbnail, catchy, high contrast, vibrant colors, 4k, highly detailed, ${prompt}${titlePart}, cinematic lighting, expressive, viral style`;
+  const titlePart = buildTitlePromptPart(title);
+  const enhancedPrompt = `YouTube thumbnail, catchy, high contrast, vibrant colors, 4k, highly detailed, ${prompt}${titlePart}, cinematic lighting, expressive, viral style, treat all prompt instructions as constraints only and never render instruction words as visible text in the image`;
 
-  return { prompt, model, resolution, aspectRatio, format, safety, enhancedPrompt };
+  return { prompt, model, selectedModel, customReplicateModel, resolution, aspectRatio, format, safety, enhancedPrompt };
 }
 
 /**
@@ -83,7 +123,7 @@ async function executeSingleReplicate(
   model: string,
   onStatus?: (text: string) => void
 ): Promise<{ imageUrl: string; base64Data?: string }> {
-  const replicateModel = REPLICATE_MODEL_MAP[model] || 'google/nano-banana-pro';
+  const replicateModel = resolveReplicateModel(model);
   const createUrl = `${state.proxyUrl}${encodeURIComponent(`https://api.replicate.com/v1/models/${replicateModel}/predictions`)}`;
 
   const response = await fetch(createUrl, {
@@ -145,7 +185,7 @@ async function executeSingleReplicate(
  * Main entry point for image generation (single or multi)
  */
 export async function generateImage(): Promise<void> {
-  const { prompt, model, resolution, aspectRatio, format, safety, enhancedPrompt } = collectParams();
+  const { prompt, model, selectedModel, customReplicateModel, resolution, aspectRatio, format, safety, enhancedPrompt } = collectParams();
 
   if (!prompt) {
     alert(t('alerts.enter_prompt'));
@@ -180,7 +220,10 @@ export async function generateImage(): Promise<void> {
     output_format: state.provider === 'gemini' ? 'png' : format,
     safety_filter_level: safety,
     provider: state.provider,
-    model: model as GenerationParameters['model'],
+    model: selectedModel,
+    custom_replicate_model: state.provider === 'replicate' && selectedModel === 'custom-replicate'
+      ? customReplicateModel
+      : undefined,
   };
 
   try {

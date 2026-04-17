@@ -1,10 +1,11 @@
 import { fr } from './fr';
 import { en } from './en';
+import { vi } from './vi';
 
 type TranslationValue = string | Record<string, unknown>;
 type Translations = Record<string, TranslationValue>;
 
-const translations: Record<string, Translations> = { fr, en };
+const translations: Record<string, Translations> = { fr, en, vi };
 
 let currentLang = 'fr';
 

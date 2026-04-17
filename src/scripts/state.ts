@@ -1,7 +1,7 @@
 // Application state management
 
 export type ApiProvider = 'replicate' | 'gemini';
-export type ModelId = 'nano-banana-pro' | 'nano-banana-2';
+export type ModelId = 'nano-banana-pro' | 'nano-banana-2' | 'custom-replicate';
 
 export interface GenerationParameters {
   resolution: string;
@@ -9,7 +9,8 @@ export interface GenerationParameters {
   output_format: string;
   safety_filter_level: string;
   provider?: ApiProvider;
-  model?: ModelId;
+  model?: string;
+  custom_replicate_model?: string;
 }
 
 export interface HistoryItem {
@@ -24,6 +25,7 @@ export interface HistoryItem {
 export interface AppState {
   provider: ApiProvider;
   model: ModelId;
+  customReplicateModel: string;
   apiKey: string;
   apiKeyReplicate: string;
   apiKeyGemini: string;
@@ -45,13 +47,19 @@ function migrateApiKey(): void {
 migrateApiKey();
 
 const provider = (localStorage.getItem('nano_provider') as ApiProvider) || 'replicate';
-const model = (localStorage.getItem('nano_model') as ModelId) || 'nano-banana-pro';
+const storedModel = localStorage.getItem('nano_model');
+const model: ModelId =
+  storedModel === 'nano-banana-2' || storedModel === 'custom-replicate' || storedModel === 'nano-banana-pro'
+    ? storedModel
+    : 'nano-banana-pro';
+const customReplicateModel = localStorage.getItem('nano_custom_replicate_model') || '';
 const apiKeyReplicate = localStorage.getItem('nano_api_key_replicate') || '';
 const apiKeyGemini = localStorage.getItem('nano_api_key_gemini') || '';
 
 export const state: AppState = {
   provider,
   model,
+  customReplicateModel,
   apiKey: provider === 'gemini' ? apiKeyGemini : apiKeyReplicate,
   apiKeyReplicate,
   apiKeyGemini,
