@@ -224,6 +224,8 @@ export const en = {
     url_placeholder: "Paste a YouTube URL...",
     btn_load: "Load",
     btn_generate_prompt: "Auto Prompt",
+    btn_generate_style: "Copy Style",
+    btn_generate_text_style: "Copy Text Style",
     btn_pick_video: "Use Video Frame",
     frame_label: "Frame",
     btn_capture_frame: "Use current frame",

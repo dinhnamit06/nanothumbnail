@@ -1279,8 +1279,49 @@ function buildPromptFromVideoMetadata(metadata: RemixMetadata): string {
     `Create a high-CTR YouTube thumbnail concept for this video topic: "${cleanTitle || 'Untitled video'}".`,
     cleanDescription ? `Video context: ${cleanDescription}` : '',
     keyTags.length ? `Important keywords: ${keyTags.join(', ')}.` : '',
-    'Visual direction: one clear focal subject, strong emotion, cinematic lighting, clear depth separation, and thumbnail-friendly composition.',
-    'Keep the scene clean. Do not render watermark text, random hashtags, or extra UI text in the image.',
+    'Visual direction: one clear focal subject, strong emotion, clear depth separation, and thumbnail-friendly composition.',
+    'Keep the scene clean. No artificial glowing sunbursts, lens flares, or flying particles unless specified. Do not render watermark text, random hashtags, or extra UI text in the image.',
+  ];
+
+  return parts.filter(Boolean).join(' ');
+}
+
+function buildStylePromptFromVideoMetadata(metadata: RemixMetadata): string {
+  const cleanTitle = sanitizeRemixText(metadata.title, 180);
+  const cleanDescription = sanitizeRemixText(metadata.description, 320);
+  const keyTags = (metadata.tags || [])
+    .map(tag => sanitizeRemixText(tag, 30))
+    .filter(Boolean)
+    .slice(0, 6);
+
+  const parts = [
+    `Create a high-CTR YouTube thumbnail concept for this video topic: "${cleanTitle || 'Untitled video'}".`,
+    cleanDescription ? `Video context: ${cleanDescription}` : '',
+    keyTags.length ? `Important keywords: ${keyTags.join(', ')}.` : '',
+    'Visual direction: one clear focal subject, strong emotion, clear depth separation, and thumbnail-friendly composition.',
+    'Keep the scene clean. No artificial glowing sunbursts, lens flares, or flying particles unless specified. Do not render watermark text, random hashtags, or extra UI text in the image.',
+    'CRITICAL CONSTRAINT: Use the provided reference images for aesthetic STYLE, LIGHTING, and VIBE ONLY. Do NOT copy the exact background, layout, logos, or origin text from the reference images. Adapt the vibe perfectly to fit the new title context.',
+  ];
+
+  return parts.filter(Boolean).join(' ');
+}
+
+function buildTextStylePromptFromVideoMetadata(metadata: RemixMetadata): string {
+  const cleanTitle = sanitizeRemixText(metadata.title, 180);
+  const cleanDescription = sanitizeRemixText(metadata.description, 320);
+  const keyTags = (metadata.tags || [])
+    .map(tag => sanitizeRemixText(tag, 30))
+    .filter(Boolean)
+    .slice(0, 6);
+
+  const parts = [
+    `Create a high-CTR YouTube thumbnail concept for this video topic: "${cleanTitle || 'Untitled video'}".`,
+    cleanDescription ? `Video context: ${cleanDescription}` : '',
+    keyTags.length ? `Important keywords: ${keyTags.join(', ')}.` : '',
+    'Visual direction: one clear focal subject, strong emotion, natural lighting, and thumbnail-friendly composition.',
+    'Keep the scene clean. Do NOT render any names, labels, or captions for the people in the image, even if you recognize them. STRICTLY FORBID all auxiliary UI text. You MUST ONLY render the text provided in the Title field.',
+    `THE NEW TEXT TO RENDER IS: "${cleanTitle}".`,
+    'CRITICAL TYPOGRAPHY CONSTRAINT: You MUST replicate the typography from the reference. FOR LINE 1: Use WHITE text inside a thick RED solid background box/ribbon. FOR LINE 2: Use YELLOW text. Match strokes and shadows perfectly. Do NOT render text content from the reference; ONLY use its visual style.',
   ];
 
   return parts.filter(Boolean).join(' ');
@@ -1311,6 +1352,7 @@ function updateRemixFrameLabel(seconds: number): void {
 
 async function handleRemixGeneratePrompt(): Promise<void> {
   const promptInput = document.getElementById('promptInput') as HTMLTextAreaElement | null;
+  const titleInput = document.getElementById('titleInput') as HTMLInputElement | null;
   const remixUrlInput = document.getElementById('remixUrlInput') as HTMLInputElement | null;
 
   if (!promptInput) return;
@@ -1340,7 +1382,102 @@ async function handleRemixGeneratePrompt(): Promise<void> {
   }
 
   remixMetadata = metadata;
-  promptInput.value = buildPromptFromVideoMetadata(metadata);
+  
+  // Use user-edited title if available, otherwise use metadata title
+  const displayedTitle = titleInput?.value.trim() || metadata.title;
+  const tempMetadata = { ...metadata, title: displayedTitle };
+
+  promptInput.value = buildPromptFromVideoMetadata(tempMetadata);
+  setRemixStatus(
+    metadata.description ? t('remix.prompt_generated') : t('remix.prompt_generated_fallback'),
+    'success'
+  );
+  setTimeout(hideRemixStatus, 2200);
+}
+
+async function handleRemixGenerateStylePrompt(): Promise<void> {
+  const promptInput = document.getElementById('promptInput') as HTMLTextAreaElement | null;
+  const titleInput = document.getElementById('titleInput') as HTMLInputElement | null;
+  const remixUrlInput = document.getElementById('remixUrlInput') as HTMLInputElement | null;
+
+  if (!promptInput) return;
+
+  let metadata = remixMetadata;
+  if (!metadata) {
+    const url = remixUrlInput?.value.trim() || '';
+    const videoId = extractYouTubeVideoId(url);
+    if (!videoId) {
+      setRemixStatus(t('remix.error_invalid_url'), 'error');
+      return;
+    }
+
+    const [metaFromProxy, fallbackTitle] = await Promise.all([
+      fetchYouTubeMetadata(videoId),
+      fetchYouTubeTitle(videoId),
+    ]);
+
+    metadata = metaFromProxy || (fallbackTitle
+      ? { videoId, title: fallbackTitle, description: '', tags: [] }
+      : null);
+  }
+
+  if (!metadata) {
+    setRemixStatus(t('remix.error_prompt_failed'), 'error');
+    return;
+  }
+
+  remixMetadata = metadata;
+  
+  // Use user-edited title if available, otherwise use metadata title
+  const displayedTitle = titleInput?.value.trim() || metadata.title;
+  const tempMetadata = { ...metadata, title: displayedTitle };
+
+  promptInput.value = buildStylePromptFromVideoMetadata(tempMetadata);
+  setRemixStatus(
+    metadata.description ? t('remix.prompt_generated') : t('remix.prompt_generated_fallback'),
+    'success'
+  );
+  setTimeout(hideRemixStatus, 2200);
+}
+
+async function handleRemixGenerateTextStylePrompt(): Promise<void> {
+  const promptInput = document.getElementById('promptInput') as HTMLTextAreaElement | null;
+  const titleInput = document.getElementById('titleInput') as HTMLInputElement | null;
+  const remixUrlInput = document.getElementById('remixUrlInput') as HTMLInputElement | null;
+
+  if (!promptInput) return;
+
+  let metadata = remixMetadata;
+  if (!metadata) {
+    const url = remixUrlInput?.value.trim() || '';
+    const videoId = extractYouTubeVideoId(url);
+    if (!videoId) {
+      setRemixStatus(t('remix.error_invalid_url'), 'error');
+      return;
+    }
+
+    const [metaFromProxy, fallbackTitle] = await Promise.all([
+      fetchYouTubeMetadata(videoId),
+      fetchYouTubeTitle(videoId),
+    ]);
+
+    metadata = metaFromProxy || (fallbackTitle
+      ? { videoId, title: fallbackTitle, description: '', tags: [] }
+      : null);
+  }
+
+  if (!metadata) {
+    setRemixStatus(t('remix.error_prompt_failed'), 'error');
+    return;
+  }
+
+  remixMetadata = metadata;
+  
+  // Use user-edited title if available, otherwise use metadata title
+  const displayedTitle = titleInput?.value.trim() || metadata.title;
+  const tempMetadata = { ...metadata, title: displayedTitle };
+  
+  promptInput.value = buildTextStylePromptFromVideoMetadata(tempMetadata);
   setRemixStatus(
     metadata.description ? t('remix.prompt_generated') : t('remix.prompt_generated_fallback'),
     'success'
@@ -1734,6 +1871,8 @@ export async function initApp(): Promise<void> {
   // Remix listeners
   const remixLoadBtn = document.getElementById('remixLoadBtn');
   const remixPromptBtn = document.getElementById('remixPromptBtn');
+  const remixStylePromptBtn = document.getElementById('remixStylePromptBtn');
+  const remixTextStylePromptBtn = document.getElementById('remixTextStylePromptBtn');
   const remixPickVideoBtn = document.getElementById('remixPickVideoBtn');
   const remixVideoInput = document.getElementById('remixVideoInput') as HTMLInputElement | null;
   const remixVideoPreview = document.getElementById('remixVideoPreview') as HTMLVideoElement | null;
@@ -1748,6 +1887,16 @@ export async function initApp(): Promise<void> {
   if (remixPromptBtn) {
     remixPromptBtn.addEventListener('click', () => {
       handleRemixGeneratePrompt();
+    });
+  }
+  if (remixStylePromptBtn) {
+    remixStylePromptBtn.addEventListener('click', () => {
+      handleRemixGenerateStylePrompt();
+    });
+  }
+  if (remixTextStylePromptBtn) {
+    remixTextStylePromptBtn.addEventListener('click', () => {
+      handleRemixGenerateTextStylePrompt();
     });
   }
   if (remixPickVideoBtn) {

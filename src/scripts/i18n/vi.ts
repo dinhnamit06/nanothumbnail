@@ -226,6 +226,8 @@ export const vi = {
     url_placeholder: "Dán URL YouTube...",
     btn_load: "Tải",
     btn_generate_prompt: "Tạo prompt tự động",
+    btn_generate_style: "Copy Style",
+    btn_generate_text_style: "Copy Text Style",
     btn_pick_video: "Dùng frame video",
     frame_label: "Frame",
     btn_capture_frame: "Dùng frame hiện tại",
